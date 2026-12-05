@@ -64,7 +64,6 @@ back_left=MotorGroup(back_left1,back_left2)
 back_right=MotorGroup(back_right1,back_right2)
 
 def drive():
-    
     forward = controller.axis3.position()  # Left stick Y-axis
     turn_val = controller.axis1.position() 
     if(forward==0 and turn_val==0): 
@@ -113,18 +112,70 @@ def ai_stuff():
     controller.screen.set_cursor(1, 1)
     obj=ai.take_snapshot(AiVision.ALL_AIOBJS)
     sum=[0,0,0,0,0]
+    tag_num=-1
     for item in obj:
         # controller.screen.print("ID: {}, Score: {}; X: {}, Y: {}".format(item.id,item.score,item.centerX, item.centerY))
         sum[item.id]+=1
         # controller.screen.next_row()
+    tags = ai.take_snapshot(AiVision.ALL_TAGS)
+    if tags[0].exists:
+        tag_num=tags[0].id
+        if gotag:goto_tag(tags[0])
     controller.screen.print("Cups: {} | Yellow: {}".format(sum[4],sum[3]))
     controller.screen.next_row()
     controller.screen.print("RY: {} | BY: {}".format(sum[2],sum[1]))
     controller.screen.next_row()
-    controller.screen.print("RB: {}".format(sum[0]))
+    controller.screen.print("RB: {} | Tag: {}".format(sum[0],tag_num))
     # controller.screen.print("Saw {} Objects".format((sum)))
-    
 
+def goto_tag(tag):
+    brain.screen.print("Going to tag ID:", tag.id)
+    x=tag.centerX
+    angle_offset=(74/320)*(x-320)
+    rotate_to(int.heading()+angle_offset)
+    
+def wrap_error(target, current):
+    # Returns shortest angular distance in the range [-180, 180]
+    return (target - current + 180) % 360 - 180
+
+def rotate_to(heading):
+    Kp, Ki, Kd = 0.25, 0.03, 0
+    
+    # Calculate initial wrapped error (target - current)
+    error = wrap_angle(heading - int.heading())
+    prev_error = error
+    total_error = 0
+    settled_loops = 0
+
+    while True:
+        controller.screen.clear_screen()
+        controller.screen.set_cursor(1, 1)
+        controller.screen.print("Angle: {}".format(int.heading()))
+        controller.screen.next_row()
+        controller.screen.print("Goal: {} ".format(heading))
+        error = wrap_angle(heading - int.heading())
+        if abs(error) > 15:
+            total_error = 0
+        rotate_speed, prev_error, total_error = PID(
+            error, 0, Kp, Ki, Kd, prev_error, total_error
+        )
+        rotate_speed = max(-33, min(33, rotate_speed))
+
+        front_left.spin(FORWARD, rotate_speed, PERCENT)
+        front_right.spin(FORWARD, -rotate_speed, PERCENT)
+        back_left.spin(FORWARD, rotate_speed, PERCENT)
+        back_right.spin(FORWARD, -rotate_speed, PERCENT)
+
+        if abs(error) <= 0.5:
+            break
+        #     settled_loops += 1
+        #     if settled_loops >= 5:
+        #         break
+        # else:
+        #     settled_loops = 0
+        wait(20, MSEC)
+    stop_drive()
+ 
 def stop_drive():
     """Stop all drive motors."""
     front_left.stop(HOLD)
@@ -189,7 +240,9 @@ def initialize():
     int.calibrate
     int.set_heading(0)
     wait(1500,MSEC)
-    # gpsavg=[]
+    while int.is_calibrating():wait(50, MSEC)
+    int.set_heading(0, DEGREES)
+    int.set_rotation(0, DEGREES)
 
 
 #other funcs here
@@ -204,8 +257,11 @@ brain.screen.print("Use controller to drive")
 
 def user_control():
     # COMMENT OUT FOR THE ACTUAL
+    global gotag
     while True:
         controller.screen.clear_screen()
+        if controller.buttonY.pressing(): gotag=True
+        else:gotag=False
         ai_stuff()
         drive()
         wait(10, MSEC)
